@@ -144,15 +144,5 @@ The chat endpoint returns a JSON object containing `conversation_id` and `reply`
 
 The itinerary uses predictable labels such as `TRIP`, `DAY`, `LUNCH`, `FUEL`, `WASHROOM`, `OPTIONAL`, `OVERNIGHT`, `TRAFFIC`, and `ARRIVAL`, which the frontend converts into visual components.
 
-## Current Status and Limitations
-
-Route Agent is a working AI assistant prototype. The project report demonstrates visual itinerary rendering for a three-day Goa-to-Bengaluru trip.
-
-- Itinerary planning is currently driven by Gemini rather than a deterministic route-optimization engine.
-- Conversation history is stored in memory and does not persist across backend restarts.
-- The frontend is a temporary test interface.
-- Routing, traffic, and POI availability depend on external services.
-- Suggested stops and travel conditions should be independently verified before departure.
-
 
 
