@@ -802,6 +802,7 @@
 <script>
 
 let conversationId = null;
+const previousTurns = [];
 let thinkingMessage = null;
 let isSending = false;
 let welcomeVisible = true;
@@ -1557,7 +1558,7 @@ function escapeHtml(text) {
 }
 
 
-function addAgentResponse(text) {
+function addAgentResponse(text, itinerary) {
 
     const chat =
         document.getElementById("chat");
@@ -1594,6 +1595,17 @@ function addAgentResponse(text) {
 
 
     content.appendChild(rendered);
+    for (const day of itinerary?.days || []) {
+        for (const part of day.sections) {
+            const link = document.createElement("a");
+            link.href = part.url;
+            link.textContent = "Day " + day.index + " · Google Maps · " + part.label;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.style.display = "block";
+            content.appendChild(link);
+        }
+    }
 
     row.appendChild(avatar);
 
@@ -1669,6 +1681,7 @@ async function sendMessage() {
                     },
 
                     body: JSON.stringify({
+                        history: previousTurns.slice(-30),
 
                         message:
                             message,
@@ -1695,6 +1708,7 @@ async function sendMessage() {
             await response.json();
 
 
+        previousTurns.push({role:"user",content:message},{role:"assistant",content:data.reply.slice(0,12000)});
         conversationId =
             data.conversation_id;
 
@@ -1708,7 +1722,7 @@ async function sendMessage() {
         ) {
 
             addAgentResponse(
-                data.reply
+                data.reply, data.itinerary
             );
 
         } else {

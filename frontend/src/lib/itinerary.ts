@@ -6,7 +6,8 @@
  * This never invents data: anything it cannot classify is kept as prose.
  */
 
-export type StopKind = "LUNCH" | "FUEL" | "WASHROOM" | "OPTIONAL" | "OVERNIGHT" | "ARRIVAL";
+export type StopKind =
+  "LUNCH" | "FUEL" | "WASHROOM" | "OPTIONAL" | "OVERNIGHT" | "LODGING" | "ARRIVAL";
 
 export const STOP_KINDS: StopKind[] = [
   "LUNCH",
@@ -18,6 +19,11 @@ export const STOP_KINDS: StopKind[] = [
 ];
 
 export interface Stop {
+  lat?: number;
+  lon?: number;
+  required?: boolean;
+  selected?: boolean;
+  via?: boolean;
   kind: StopKind;
   name: string;
   detail?: string;
@@ -28,6 +34,9 @@ export interface Day {
   index: number;
   route?: string;
   stats?: string;
+  path?: [number, number][];
+  warning?: string;
+  sections?: { label: string; url: string }[];
   stops: Stop[];
 }
 
@@ -35,6 +44,8 @@ export interface Itinerary {
   route?: string;
   stats?: string;
   mapsUrl?: string;
+  origin?: { name: string; lat: number; lon: number };
+  longRoute?: boolean;
   days: Day[];
   traffic?: string;
   outro?: string;
@@ -59,6 +70,14 @@ function dayNumber(line: string): number | null {
 }
 
 export function parseReply(reply: string): ParsedReply {
+  if (reply.startsWith('{"routeMind":')) {
+    try {
+      const plan = JSON.parse(reply).routeMind;
+      if (Array.isArray(plan?.days)) return { itinerary: plan, text: "" };
+    } catch {
+      /* preserve prose */
+    }
+  }
   const raw = (reply ?? "").replace(/\r/g, "");
   if (!/^\s*TRIP\s*$/m.test(raw)) {
     return { itinerary: null, text: raw.trim() };
@@ -167,6 +186,7 @@ export const STOP_META: Record<StopKind, { label: string; token: string }> = {
   FUEL: { label: "Fuel", token: "stop-fuel" },
   WASHROOM: { label: "Washroom", token: "stop-washroom" },
   OPTIONAL: { label: "Sightseeing", token: "stop-see" },
+  LODGING: { label: "Hotel", token: "stop-stay" },
   OVERNIGHT: { label: "Overnight", token: "stop-stay" },
   ARRIVAL: { label: "Arrival", token: "stop-arrive" },
 };

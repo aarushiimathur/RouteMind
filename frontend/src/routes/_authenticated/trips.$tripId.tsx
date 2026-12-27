@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/route-agent/AppShell";
 import { ItineraryTimeline } from "@/components/route-agent/ItineraryTimeline";
 import { Button } from "@/components/ui/button";
+import { updateTrip } from "@/lib/trip-data";
 import { parseReply } from "@/lib/itinerary";
 import { deleteTrip, getTrip } from "@/lib/trip-data";
 
@@ -94,7 +95,14 @@ function TripDetail() {
             </div>
 
             {parsed?.itinerary ? (
-              <ItineraryTimeline itinerary={parsed.itinerary} />
+              <ItineraryTimeline
+                itinerary={parsed.itinerary}
+                onChange={async (plan) => {
+                  await updateTrip(tripId, plan);
+                  queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
+                  queryClient.invalidateQueries({ queryKey: ["trips"] });
+                }}
+              />
             ) : (
               <div className="whitespace-pre-wrap rounded-2xl border bg-card p-4 text-sm leading-relaxed shadow-soft">
                 {trip.itinerary_text}

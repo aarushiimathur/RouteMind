@@ -15,6 +15,7 @@ import {
   listMessages,
   renameConversation,
   saveTrip,
+  updateMessage,
   type MessageRow,
 } from "@/lib/trip-data";
 
@@ -24,11 +25,11 @@ const SUGGESTIONS = [
   "Mumbai to Udaipur in 2 days with good food stops",
 ];
 
-function Thinking() {
+function Thinking({ status }: { status: string }) {
   return (
     <div className="flex items-center gap-2.5 rounded-2xl rounded-bl-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-soft">
       <Loader2 className="size-4 animate-spin text-primary" />
-      Mapping your route, checking traffic and finding stops…
+      {status}
     </div>
   );
 }
@@ -73,14 +74,18 @@ function SaveTripButton({
 }
 
 function AssistantMessage({
+  id,
   content,
   conversationId,
 }: {
+  id: string;
   content: string;
   conversationId: string;
 }) {
+  const cache = useQueryClient();
   const parsed = useMemo(() => parseReply(content), [content]);
 
+  const [edited, setEdited] = useState<Itinerary>();
   if (!parsed.itinerary) {
     return (
       <div className="max-w-[46rem] whitespace-pre-wrap rounded-2xl rounded-bl-md border bg-card px-4 py-3 text-sm leading-relaxed shadow-soft">
@@ -96,11 +101,18 @@ function AssistantMessage({
           {parsed.text}
         </div>
       ) : null}
-      <ItineraryTimeline itinerary={parsed.itinerary} />
+      <ItineraryTimeline
+        itinerary={parsed.itinerary}
+        onChange={async (plan) => {
+          await updateMessage(id, plan);
+          setEdited(plan);
+          await cache.invalidateQueries({ queryKey: ["messages", conversationId] });
+        }}
+      />
       <SaveTripButton
         conversationId={conversationId}
-        itinerary={parsed.itinerary}
-        itineraryText={content}
+        itinerary={edited ?? parsed.itinerary}
+        itineraryText={edited ? JSON.stringify({ routeMind: edited }) : content}
       />
     </div>
   );
@@ -108,6 +120,7 @@ function AssistantMessage({
 
 export function ChatWindow({ conversationId }: { conversationId: string }) {
   const queryClient = useQueryClient();
+  const [status, setStatus] = useState("");
   const [input, setInput] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -127,7 +140,12 @@ export function ChatWindow({ conversationId }: { conversationId: string }) {
         queryClient.invalidateQueries({ queryKey: ["conversations"] });
       }
       queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
-      const response = await sendChat({ message: text, conversationId });
+      const response = await sendChat({
+        message: text,
+        conversationId,
+        history: messages,
+        progress: setStatus,
+      });
       await addMessage({ conversationId, role: "assistant", content: response.reply });
       return response;
     },
@@ -156,6 +174,7 @@ export function ChatWindow({ conversationId }: { conversationId: string }) {
   function submit() {
     const text = input.trim();
     if (!text || mutation.isPending) return;
+    setStatus("Reading your message…");
     setInput("");
     mutation.mutate(text);
   }
@@ -204,7 +223,11 @@ export function ChatWindow({ conversationId }: { conversationId: string }) {
               </div>
             ) : (
               <div key={message.id} className="flex justify-start">
-                <AssistantMessage content={message.content} conversationId={conversationId} />
+                <AssistantMessage
+                  id={message.id}
+                  content={message.content}
+                  conversationId={conversationId}
+                />
               </div>
             ),
           )}
@@ -219,7 +242,7 @@ export function ChatWindow({ conversationId }: { conversationId: string }) {
 
           {mutation.isPending ? (
             <div className="flex justify-start">
-              <Thinking />
+              <Thinking status={status} />
             </div>
           ) : null}
 

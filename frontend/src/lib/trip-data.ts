@@ -196,3 +196,29 @@ export async function updateProfile(patch: {
   const { error } = await supabase.from("profiles").update(patch).eq("id", userId);
   if (error) throw error;
 }
+
+export async function updateMessage(id: string, plan: Itinerary) {
+  const { error } = await supabase
+    .from("messages")
+    .update({ content: JSON.stringify({ routeMind: plan }) })
+    .eq("id", id)
+    .select("id")
+    .single();
+  if (error) throw error;
+}
+
+export async function updateTrip(id: string, plan: Itinerary) {
+  const summary = summarise(plan);
+  const { error } = await supabase
+    .from("trips")
+    .update({
+      itinerary_text: JSON.stringify({ routeMind: plan }),
+      distance_km: summary.distanceKm,
+      duration_text: summary.durationText,
+      maps_url: summary.mapsUrl,
+    })
+    .eq("id", id)
+    .select("id")
+    .single();
+  if (error) throw error;
+}

@@ -1,9 +1,5 @@
-# Pixel Perfect Replica
+# RouteMind frontend
 
-Implement exactly the screenshot and nothing else
+Run npm ci and npm run dev in this directory. Copy .env.example to .env only if the file is missing. Use the same Supabase project as the FastAPI server.
 
-This project is the Route Agent frontend.
-
-## Development
-
-This is the Route Agent frontend. See `DEPLOYMENT.md` for local development and deployment instructions.
+See [development setup](../docs/SETUP.md) and [deployment](../docs/DEPLOYMENT.md).
