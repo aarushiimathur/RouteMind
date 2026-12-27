@@ -8,4 +8,4 @@ The React client authenticates with Supabase and persists chats and saved trips 
 4. routing/osrm.py calculates driving legs, geometry and Google Maps URLs. routing/navigation.py validates stop order, handles edits and estimates daily timing. routing/tomtom.py provides optional first-day traffic.
 5. The Leaflet preview displays simplified geometry. Each Maps section includes up to three intermediate stops. The desktop link supports up to nine. Open each section manually. Google Maps can recalculate roads.
 
-Estimated breaks are 40 minutes for meals, 10 for fuel or toilets and 30 for optional sightseeing. Overnight stays are excluded. A warning appears above 20 minutes of additional driving per day. Current traffic is separate from the estimate.
+
