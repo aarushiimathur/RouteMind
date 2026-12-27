@@ -7,9 +7,9 @@
 import { supabase } from "@/integrations/supabase/client";
 import { parseReply } from "./itinerary";
 
-export const API_URL = (
-  (import.meta.env["VITE_API_URL"] as string | undefined) ?? "http://localhost:8000"
-).replace(/\/+$/, "");
+export const API_URL = import.meta.env.PROD
+  ? "/api"
+  : (import.meta.env["VITE_API_URL"] || "http://localhost:8000").replace(/\/+$/, "");
 
 export type Place = { distanceM?: number; name: string; lat: number; lon: number };
 export interface ChatResponse {

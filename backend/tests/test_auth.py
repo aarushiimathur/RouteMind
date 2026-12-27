@@ -28,6 +28,7 @@ class AuthTests(OfflineCase):
                 SUPABASE_PUBLISHABLE_KEY="anon",
             ):
                 self.assertEqual((await api.post("/chat", json=data)).status_code, 401)
+                self.assertEqual((await api.post("/api/chat", json=data)).status_code, 401)
                 api.headers["Authorization"] = "Bearer test"
                 with (
                     patch(
@@ -44,7 +45,11 @@ class AuthTests(OfflineCase):
                     self.assertEqual(
                         turn.await_args.args[0][0]["content"], "Mumbai to Goa"
                     )
-                    for _ in range(19):
+                    streamed = await api.post("/api/chat", json={**data, "stream": True})
+                    self.assertEqual(streamed.status_code, 200)
+                    self.assertIn("application/x-ndjson", streamed.headers["content-type"])
+                    self.assertEqual(streamed.json()["reply"], "Ready")
+                    for _ in range(18):
                         await api.post("/chat", json=data)
                     self.assertEqual(
                         (await api.post("/chat", json=data)).status_code, 429
@@ -62,6 +67,8 @@ class AuthTests(OfflineCase):
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as api:
             self.assertEqual((await api.get("/health")).json(), {"status": "ok"})
+            self.assertEqual((await api.get("/api/health")).json(), {"status": "ok"})
+            self.assertIn("/api/chat", app.openapi()["paths"])
             response = await api.get("/")
             self.assertEqual(response.status_code, 200)
             self.assertIn("sendMessage", response.text)

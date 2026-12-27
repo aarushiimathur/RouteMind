@@ -1,0 +1,16 @@
+.deps/
+.ruff_cache/
+**/__pycache__/
+**/*.pyc
+**/*.log
+.env*
+**/.env*
+frontend/node_modules/
+frontend/.output/
+frontend/.vercel/
+frontend/.wrangler/
+frontend/.tanstack/
+frontend/dist/
+backend/tests/
+frontend/tests/
+tools/archive/

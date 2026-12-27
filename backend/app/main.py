@@ -36,11 +36,13 @@ app.add_middleware(
 )
 
 
+@app.get("/api/health")
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
+@app.post("/api/chat")
 @app.post("/chat")
 async def chat(req: ChatRequest, uid: str = Depends(identity)):
     if req.revision:
