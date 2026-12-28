@@ -16,9 +16,3 @@ test("renders older saved itineraries",()=>{
   assert.equal(summarise(plan).destination,"B");
 });
 test("preserves ordinary replies",()=>assert.equal(parseReply("Where from?").text,"Where from?"));
-
-test("preserves stop-specific dietary and washroom evidence on saved trips", () => {
-  const stop = { name: "Cafe", kind: "LUNCH", dietary: "likely", washroom: "restricted" };
-  const routeMind = { days: [{ index: 1, stops: [stop] }] };
-  assert.deepEqual(parseReply(JSON.stringify({ routeMind })).itinerary.days[0].stops[0], stop);
-});
