@@ -181,6 +181,10 @@ async def tool_get_route_summary(
     via = [dict(p, name=name) for p, name in zip(resolved, via_names)]
     route = await get_route(origin, destination, via)
 
+    cumulative = 0
+    for point, leg in zip(via, route["legs"]):
+        cumulative += leg["distance"] / 1000
+        point["distance_from_origin_km"] = cumulative
     distance_km = route["distance_km"]
 
     duration_min = route["duration_min"]

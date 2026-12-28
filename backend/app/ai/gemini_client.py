@@ -1,9 +1,12 @@
+import asyncio
+import json
 import os
 import re
 
 import httpx
 from google import genai
 from google.genai import types
+from google.genai.errors import APIError
 
 from ..ai.tools import (
     tool_geocode,
@@ -11,7 +14,7 @@ from ..ai.tools import (
     tool_get_traffic_delta,
     tool_search_pois,
 )
-from ..routing.navigation import finish, legacy
+from ..routing.navigation import finish_available, legacy, recovery_days
 from .prompts import SYSTEM_PROMPT
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -293,33 +296,40 @@ async def run_chat_turn(messages, progress=None):
     )
     summary = None
     places = []
-    answer = "I couldn't verify the full route. Could you confirm the locations?"
+    cache = {}
+    answer = "Route planning didn’t finish. Please retry in a moment."
     for _ in range(6):
-        if progress:
-            stream = await client.aio.models.generate_content_stream(
-                model=MODEL, contents=contents, config=config
-            )
-            collected = []
-            prose = ""
-            async for chunk in stream:
-                if not chunk.candidates or not chunk.candidates[0].content:
-                    continue
-                for part in chunk.candidates[0].content.parts or []:
-                    collected.append(part)
-                    if part.text and not part.thought and not summary:
-                        prose += part.text
-                        progress(prose)
-            response = types.GenerateContentResponse(
-                candidates=[
-                    types.Candidate(
-                        content=types.Content(role="model", parts=collected)
+        try:
+            async with asyncio.timeout(15 if summary else 35):
+                if progress:
+                    stream = await client.aio.models.generate_content_stream(
+                        model=MODEL, contents=contents, config=config
                     )
-                ]
-            )
-        else:
-            response = await client.aio.models.generate_content(
-                model=MODEL, contents=contents, config=config
-            )
+                    collected = []
+                    prose = ""
+                    async for chunk in stream:
+                        if not chunk.candidates or not chunk.candidates[0].content:
+                            continue
+                        for part in chunk.candidates[0].content.parts or []:
+                            collected.append(part)
+                            if part.text and not part.thought and not summary:
+                                prose += part.text
+                                progress(prose)
+                    response = types.GenerateContentResponse(
+                        candidates=[
+                            types.Candidate(
+                                content=types.Content(role="model", parts=collected)
+                            )
+                        ]
+                    )
+                else:
+                    response = await client.aio.models.generate_content(
+                        model=MODEL, contents=contents, config=config
+                    )
+        except (APIError, httpx.HTTPError, TimeoutError):
+            if not summary:
+                raise
+            break
         if not response.function_calls:
             if response.text and (not summary or "?" in response.text):
                 answer = response.text
@@ -331,7 +341,9 @@ async def run_chat_turn(messages, progress=None):
             if call.name == "finish_trip":
                 if summary:
                     try:
-                        plan = await finish(summary, args["days"], places)
+                        plan = await finish_available(
+                            summary, args["days"], places, messages[-1]["content"]
+                        )
                         return [
                             *messages,
                             {
@@ -340,8 +352,16 @@ async def run_chat_turn(messages, progress=None):
                                 "itinerary": plan,
                             },
                         ]
-                    except (ValueError, KeyError, IndexError, TypeError):
-                        pass
+                    except (
+                        ValueError,
+                        KeyError,
+                        IndexError,
+                        TypeError,
+                        httpx.HTTPError,
+                    ):
+                        answer = (
+                            "I found the route but couldn't verify the selected stops."
+                        )
                 result = {
                     "error": "Use OPTIONAL for vias. Use a separate verified foods POI for LUNCH. Check exact names and overnight endpoints."
                 }
@@ -357,15 +377,53 @@ async def run_chat_turn(messages, progress=None):
                         if call.name == "search_pois"
                         else "Checking your route…"
                     )
-                result = await execute_tool(call.name, args)
+                key = json.dumps([call.name, args], sort_keys=True)
+                if (
+                    summary
+                    and call.name == "search_pois"
+                    and args.get("kind") == "toilets"
+                    and not any(g["washroom_options"] for g in summary["break_options"])
+                ):
+                    cache[key] = {
+                        "error": "No mapped washrooms along route. Finish now without WASHROOM."
+                    }
+                if key not in cache:
+                    cache[key] = await execute_tool(call.name, args)
+                    if call.name == "search_pois" and isinstance(cache[key], list):
+                        places.extend(cache[key])
+                result = cache[key]
                 if call.name == "get_route_summary":
                     summary = result if "distance_km" in result else None
-                if call.name == "search_pois" and isinstance(result, list):
-                    places.extend(result)
+
             parts.append(
                 types.Part.from_function_response(
                     name=call.name, response={"result": result}
                 )
             )
         contents.append(types.Content(role="user", parts=parts))
+    if summary:
+        request = messages[-1]["content"]
+        days = recovery_days(summary, places, request)
+        if len(days) == 2 and not any(
+            p.get("category") == "accomodations" for p in places
+        ):
+            city = next(p for p in summary["via"] if p["name"] == days[0][-1]["name"])
+            hotels = await execute_tool(
+                "search_pois",
+                {"lat": city["lat"], "lon": city["lon"], "kind": "accomodations"},
+            )
+            if isinstance(hotels, list):
+                places.extend(hotels)
+        try:
+            plan = await finish_available(summary, days, places, request)
+        except (ValueError, KeyError, IndexError, TypeError, httpx.HTTPError):
+            answer = "I found the route but couldn't verify the daily directions. Please retry."
+        else:
+            plan["outro"] = "Partial route with the verified waypoints. " + plan.get(
+                "outro", ""
+            )
+            return [
+                *messages,
+                {"role": "assistant", "content": legacy(plan), "itinerary": plan},
+            ]
     return [*messages, {"role": "assistant", "content": answer}]

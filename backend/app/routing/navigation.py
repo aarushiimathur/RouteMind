@@ -1,3 +1,5 @@
+import re
+
 import httpx
 
 from ..places.geocode import geocode_place
@@ -110,7 +112,7 @@ def assemble(summary, days):
     return {"origin": summary["origin"], "days": days}
 
 
-async def finish(summary, selections, places):
+def verified_choices(summary, places):
     places = list(places)
     for group in summary["break_options"]:
         for key in ("food_options", "fuel_options", "washroom_options"):
@@ -128,6 +130,11 @@ async def finish(summary, selections, places):
     for name in ambiguous:
         choices.pop(name, None)
     choices.update({p["name"].casefold(): dict(p, via=True) for p in summary["via"]})
+    return choices
+
+
+async def finish(summary, selections, places):
+    choices = verified_choices(summary, places)
     days = []
     for i, selected in enumerate(selections, 1):
         stops = []
@@ -163,6 +170,131 @@ async def finish(summary, selections, places):
     return await calculate(assemble(summary, days))
 
 
+def recovery_days(summary, places, request):
+    choices = verified_choices(summary, places)
+    ordered = [
+        (p.get("distance_from_origin_km", 0), {"name": p["name"], "kind": "OPTIONAL"})
+        for p in summary["via"]
+    ]
+    overnight = None
+    if ordered and re.search(r"\b(two|2)[ -]days?\b", request, re.IGNORECASE):
+        overnight = min(
+            ordered, key=lambda entry: abs(entry[0] - summary["distance_km"] / 2)
+        )[1]
+        overnight["kind"] = "OVERNIGHT"
+    for key, kind, pattern in [
+        ("food_options", "LUNCH", "food|restaurant|lunch"),
+        ("fuel_options", "FUEL", "fuel|petrol"),
+        ("washroom_options", "WASHROOM", "washroom|restroom|toilet"),
+    ]:
+        if not re.search(pattern, request, re.IGNORECASE):
+            continue
+        candidates = [
+            (g["approx_distance_from_origin_km"], p["name"])
+            for g in summary["break_options"]
+            for p in g[key]
+            if p["name"].strip().casefold() in choices
+        ]
+        if kind == "LUNCH" and re.search("vegetarian", request, re.IGNORECASE):
+            candidates.sort(key=lambda pair: "veg" not in pair[1].lower())
+        if candidates:
+            km, name = candidates[0]
+            ordered.append((km, {"name": name, "kind": kind}))
+    stops = [s for _, s in sorted(ordered, key=lambda pair: pair[0])]
+    if overnight:
+        split = stops.index(overnight) + 1
+        return [stops[:split], stops[split:]]
+    return [stops]
+
+
+async def finish_available(summary, selections, places, request):
+    # Keep strict validation in finish. Repair only known optional mistakes before it.
+    via = {p["name"].strip().casefold(): p for p in summary["via"]}
+    choices = verified_choices(summary, places)
+    if not selections:
+        raise ValueError("Missing days")
+    if (
+        re.search(r"\b(two|2)[ -]days?\b", request, re.IGNORECASE)
+        and len(selections) != 2
+    ):
+        raise ValueError("Expected two days")
+    clean = []
+    seen = set()
+    skipped = set()
+    for i, items in enumerate(selections):
+        row = []
+        for item in items:
+            name = item["name"].strip().casefold()
+            kind = item["kind"].strip().upper()
+            if name in via:
+                if name in seen:
+                    continue
+                if kind != "OVERNIGHT" or i == len(selections) - 1:
+                    kind = "OPTIONAL"
+            elif kind == "OVERNIGHT" and i < len(selections) - 1:
+                if name not in choices:
+                    raise ValueError("Unverified overnight")
+            else:
+                place = choices.get(name)
+                if (
+                    name in seen
+                    or not place
+                    or kind not in {"FUEL", "LUNCH", "OPTIONAL", "WASHROOM"}
+                ):
+                    skipped.add(kind)
+                    continue
+                if kind != "OPTIONAL" and place.get("category") != CATEGORIES[kind]:
+                    skipped.add(kind)
+                    continue
+            row.append({"kind": kind, "name": item["name"].strip()})
+            seen.add(name)
+        if row and row[-1]["kind"] == "OVERNIGHT" and row[-1]["name"].casefold() in via:
+            from ..ai.tools import _haversine_km
+
+            city = via[row[-1]["name"].casefold()]
+            nearby = []
+            for key, p in choices.items():
+                if key not in seen and p.get("category") == "accomodations":
+                    distance = _haversine_km(
+                        city["lat"], city["lon"], p["lat"], p["lon"]
+                    )
+                    if distance <= 10:
+                        nearby.append((distance, key))
+            if nearby:
+                key = min(nearby)[1]
+                row[-1]["kind"] = "OPTIONAL"
+                row.append({"name": choices[key]["name"], "kind": "OVERNIGHT"})
+                seen.add(key)
+        clean.append(row)
+    plan = await finish(summary, clean, places)
+    return annotate(plan, request, skipped)
+
+
+def annotate(plan, request, skipped):
+    stops = [s for d in plan["days"] for s in d["stops"]]
+    notes = []
+    for kind, pattern, label in [
+        ("WASHROOM", "washroom|restroom|toilet", "washroom"),
+        ("FUEL", "fuel|petrol", "fuel"),
+        ("LUNCH", "food|restaurant|lunch", "food"),
+    ]:
+        if (kind in skipped or re.search(pattern, request, re.IGNORECASE)) and not any(
+            s["kind"] == kind for s in stops
+        ):
+            notes.append(f"No separate {label} stop could be verified.")
+    if any(s["kind"] == "WASHROOM" for s in stops):
+        notes.append(
+            "Washrooms from © OpenStreetMap contributors. Check access and opening hours."
+        )
+    if re.search("vegetarian", request, re.IGNORECASE):
+        notes.append("Vegetarian options are not independently verified.")
+    if any(s.get("via") and s["kind"] == "OVERNIGHT" for s in stops):
+        notes.append("The overnight city is a waypoint. No hotel was verified there.")
+    if notes:
+        plan["outro"] = " ".join(notes)
+    return plan
+
+
 def legacy(plan):
     lines = ["TRIP", plan["route"], plan.get("stats", "Driving itinerary")]
     if plan["mapsUrl"] and not plan["longRoute"]:
@@ -174,6 +306,8 @@ def legacy(plan):
                 lines.extend([s["kind"], s["name"]])
                 if s.get("mapsUrl"):
                     lines.append("LINK: " + s["mapsUrl"])
+    if plan.get("outro"):
+        lines.append(plan["outro"])
     return "\n".join(lines)
 
 
