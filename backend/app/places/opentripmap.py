@@ -3,6 +3,7 @@ import os
 import httpx
 
 from ..core.cache import cached
+from .preferences import dietary_status
 
 OPENTRIPMAP_KEY = os.getenv("OPENTRIPMAP_API_KEY")
 
@@ -23,6 +24,8 @@ async def get_nearby_pois(
     lat: float, lon: float, kinds: str, radius_m: int = 3000, limit: int = 5
 ) -> list:
 
+    if kinds == "route_facilities":
+        return await washrooms(lat, lon, radius_m, limit, include_services=True)
     if kinds == "toilets":
         return await washrooms(lat, lon, radius_m, limit)
 
@@ -69,17 +72,23 @@ async def get_nearby_pois(
     return results
 
 
-async def washrooms(lat, lon, radius, limit):
+async def washrooms(lat, lon, radius, limit, *, include_services=False):
     # OpenTripMap does not accept toilets. Use mapped amenities, excluding restricted sites.
     radius = max(1, min(int(radius), 15000))
-    query = f'[out:json][timeout:5];nwr(around:{radius},{float(lat)},{float(lon)})["amenity"="toilets"]["access"!~"^(private|no|customers|permit)$"];out center 60;'
+    area = f"(around:{radius},{float(lat)},{float(lon)})"
+    public = '["access"!~"^(private|no|customers|permit)$"]'
+    query = f'[out:json][timeout:5];(nwr{area}["amenity"="toilets"]{public};'
+    if include_services:
+        query += f'nwr{area}["amenity"~"^(restaurant|food_court|fast_food|fuel)$"]["name"][~"^(diet:vegetarian|diet:vegan|toilets|cuisine)$"~"."]{public};nwr{area}["highway"~"^(rest_area|services)$"]{public};'
+    query += ");out center 100;"
     try:
         async with httpx.AsyncClient(timeout=7) as client:
             response = await client.get(
                 "https://overpass-api.de/api/interpreter",
                 params={"data": query},
                 headers={
-                    "User-Agent": "RouteMind/1.0 (https://routemindapp.vercel.app)"
+                    "Accept": "application/json",
+                    "User-Agent": "RouteMind/1.0 (https://routemindapp.vercel.app)",
                 },
             )
             response.raise_for_status()
@@ -92,15 +101,41 @@ async def washrooms(lat, lon, radius, limit):
         if "lat" not in p or "lon" not in p:
             continue
         y, x = p["lat"], p["lon"]
-        label = item.get("tags", {}).get("name") or "Washroom"
-        results.append(
-            {
-                "name": f"{label} ({y:.4f}, {x:.4f})",
-                "category": "toilets",
-                "lat": y,
-                "lon": x,
-                "maps_url": build_google_maps_poi_url(y, x),
-            }
-        )
+        tags = item.get("tags", {})
+        name = tags.get("name", "").strip()
+        status = {"yes": "confirmed", "no": "no"}.get(tags.get("toilets"), "unknown")
+        if tags.get("toilets:access") in {"private", "no", "customers", "permit"}:
+            status = "restricted"
+        place = {
+            "lat": y,
+            "lon": x,
+            "maps_url": build_google_maps_poi_url(y, x),
+            "osm": True,
+        }
+        if include_services and tags.get("amenity") in {
+            "restaurant",
+            "food_court",
+            "fast_food",
+            "fuel",
+        }:
+            if not name:
+                continue
+            category = "fuel" if tags["amenity"] == "fuel" else "foods"
+            place.update(name=name, category=category, washroom=status)
+            if category == "foods":
+                place["dietary"] = dietary_status(name, tags)
+        else:
+            rest = tags.get("highway") in {"rest_area", "services"}
+            if status in {"restricted", "no"} or (rest and status != "confirmed"):
+                continue
+            label = name or ("Rest area" if rest else "Washroom")
+            place.update(
+                name=f"{label} ({y:.4f}, {x:.4f})",
+                category="toilets",
+                washroom="confirmed",
+            )
+        results.append(place)
     results.sort(key=lambda p: (p["lat"] - lat) ** 2 + (p["lon"] - lon) ** 2)
+    if include_services:
+        return results
     return results[:limit]

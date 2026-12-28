@@ -144,7 +144,8 @@ class ChatTests(OfflineCase):
             [s["kind"] for d in plan["days"] for s in d["stops"]],
             ["OPTIONAL", "OPTIONAL", "OVERNIGHT", "FUEL", "ARRIVAL"],
         )
-        self.assertIn("No separate washroom", plan["outro"])
+        self.assertNotIn("outro", plan)
+        self.assertEqual(plan["days"][1]["stops"][0]["washroom"], "unknown")
         self.assertEqual(
             [s["name"] for s in plan["days"][0]["stops"]], ["1", "2", "2.001"]
         )

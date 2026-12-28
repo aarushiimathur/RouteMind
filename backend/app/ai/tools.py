@@ -5,6 +5,7 @@ import httpx
 
 from ..places.geocode import geocode_place
 from ..places.opentripmap import get_nearby_pois
+from ..places.preferences import dietary_status
 from ..routing.osrm import get_route
 from ..routing.tomtom import get_traffic_route
 
@@ -148,9 +149,35 @@ async def _find_break_options(geometry: list, num_breaks: int) -> list:
                 return []
 
     async def options(index, p):
-        fuel, food, toilets = await asyncio.gather(
-            *(search(p, k) for k in ("fuel", "foods", "toilets"))
+        fuel, food, facilities = await asyncio.gather(
+            *(search(p, k) for k in ("fuel", "foods", "route_facilities"))
         )
+
+        def merge(category, existing):
+            # Prefer mapped tags for the same named venue, without copying them to another place.
+            mapped = [v for v in facilities if v.get("category") == category]
+            combined = [
+                *mapped,
+                *(
+                    v
+                    for v in existing
+                    if not any(
+                        m["name"].casefold() == v["name"].casefold()
+                        and _haversine_km(m["lat"], m["lon"], v["lat"], v["lon"]) < 0.08
+                        for m in mapped
+                    )
+                ),
+            ]
+            if category == "foods":
+                combined = [
+                    dict(v, dietary=v.get("dietary") or dietary_status(v["name"]))
+                    for v in combined
+                ]
+            return combined
+
+        fuel = merge("fuel", fuel)
+        food = merge("foods", food)
+        toilets = [v for v in facilities if v.get("category") == "toilets"][:5]
         return {
             "break_number": index,
             "location": p,

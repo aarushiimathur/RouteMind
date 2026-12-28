@@ -14,6 +14,7 @@ from ..ai.tools import (
     tool_get_traffic_delta,
     tool_search_pois,
 )
+from ..places.preferences import food_rank, prefers_veg
 from ..routing.navigation import finish_available, legacy, recovery_days
 from .prompts import SYSTEM_PROMPT
 
@@ -394,6 +395,20 @@ async def run_chat_turn(messages, progress=None):
                 result = cache[key]
                 if call.name == "get_route_summary":
                     summary = result if "distance_km" in result else None
+                    if summary:
+                        request = messages[-1]["content"]
+                        for group in summary["break_options"]:
+                            if re.search(
+                                "washroom|toilet|restroom", request, re.IGNORECASE
+                            ):
+                                for key in ("food_options", "fuel_options"):
+                                    group[key].sort(
+                                        key=lambda p: p.get("washroom") != "confirmed"
+                                    )
+                            if prefers_veg(request):
+                                group["food_options"].sort(key=food_rank)
+                            for key in ("food_options", "fuel_options"):
+                                group[key] = group[key][:8]
 
             parts.append(
                 types.Part.from_function_response(

@@ -4,6 +4,7 @@ import { sendChat } from "@/lib/route-agent-api";
 import { toast } from "sonner";
 import { useState, useEffect, useRef } from "react";
 import {
+  Leaf,
   Droplets,
   ExternalLink,
   Fuel,
@@ -53,6 +54,65 @@ function MapsLink({ url }: { url: string }) {
     >
       Open in Maps <ExternalLink className="size-3" />
     </a>
+  );
+}
+
+const dietLabels = {
+  confirmed: "Vegetarian options confirmed",
+  likely: "Likely vegetarian",
+  unknown: "Dietary info unavailable",
+  no: "No vegetarian options listed",
+};
+const washroomLabels = {
+  confirmed: "Washroom confirmed",
+  restricted: "Washroom access restricted",
+  unknown: "Washroom unconfirmed",
+  no: "No washroom listed",
+};
+
+function StopAmenities({ stop }: { stop: Stop }) {
+  if (!stop.dietary && !stop.washroom && !stop.osm) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {stop.dietary && (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium",
+            stop.dietary === "confirmed"
+              ? "bg-primary/10 text-primary"
+              : stop.dietary === "likely"
+                ? "bg-stop-food/10 text-stop-food"
+                : "bg-muted text-muted-foreground",
+          )}
+        >
+          <Leaf aria-hidden className="size-3.5 shrink-0" />
+          {dietLabels[stop.dietary]}
+        </span>
+      )}
+      {stop.washroom && (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium",
+            stop.washroom === "confirmed"
+              ? "bg-primary/10 text-primary"
+              : "bg-muted text-muted-foreground",
+          )}
+        >
+          <Droplets aria-hidden className="size-3.5 shrink-0" />
+          {washroomLabels[stop.washroom]}
+        </span>
+      )}
+      {stop.osm && (
+        <a
+          className="text-xs text-muted-foreground underline underline-offset-2"
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noreferrer"
+        >
+          © OpenStreetMap contributors
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -124,6 +184,7 @@ function StopCard({
           {included && stop.detail && (
             <p className="mt-1 text-sm text-muted-foreground">{stop.detail}</p>
           )}
+          {included && <StopAmenities stop={stop} />}
           {!included && (
             <p className="mt-1 text-xs text-muted-foreground">Excluded from directions</p>
           )}

@@ -4,6 +4,7 @@ import httpx
 
 from ..places.geocode import geocode_place
 from ..places.opentripmap import build_google_maps_poi_url, get_nearby_pois
+from ..places.preferences import decorate, food_rank, prefers_veg
 from ..routing.osrm import directions, get_route, sections
 from ..routing.tomtom import TOMTOM_KEY, get_traffic_route
 
@@ -195,8 +196,10 @@ def recovery_days(summary, places, request):
             for p in g[key]
             if p["name"].strip().casefold() in choices
         ]
-        if kind == "LUNCH" and re.search("vegetarian", request, re.IGNORECASE):
-            candidates.sort(key=lambda pair: "veg" not in pair[1].lower())
+        if kind == "LUNCH" and prefers_veg(request):
+            candidates.sort(
+                key=lambda pair: food_rank(choices[pair[1].strip().casefold()])
+            )
         if candidates:
             km, name = candidates[0]
             ordered.append((km, {"name": name, "kind": kind}))
@@ -273,8 +276,15 @@ async def finish_available(summary, selections, places, request):
 def annotate(plan, request, skipped):
     stops = [s for d in plan["days"] for s in d["stops"]]
     notes = []
+    plan["vegetarian"] = prefers_veg(request)
+    plan["washrooms"] = bool(
+        re.search("washroom|restroom|toilet", request, re.IGNORECASE)
+        or "WASHROOM" in skipped
+        or any(s["kind"] == "WASHROOM" for s in stops)
+    )
+    for stop in stops:
+        decorate(stop, plan["vegetarian"], plan["washrooms"])
     for kind, pattern, label in [
-        ("WASHROOM", "washroom|restroom|toilet", "washroom"),
         ("FUEL", "fuel|petrol", "fuel"),
         ("LUNCH", "food|restaurant|lunch", "food"),
     ]:
@@ -282,12 +292,8 @@ def annotate(plan, request, skipped):
             s["kind"] == kind for s in stops
         ):
             notes.append(f"No separate {label} stop could be verified.")
-    if any(s["kind"] == "WASHROOM" for s in stops):
-        notes.append(
-            "Washrooms from © OpenStreetMap contributors. Check access and opening hours."
-        )
-    if re.search("vegetarian", request, re.IGNORECASE):
-        notes.append("Vegetarian options are not independently verified.")
+    if plan["washrooms"] and not any(s.get("washroom") for s in stops):
+        notes.append("No washroom was mapped along this route.")
     if any(s.get("via") and s["kind"] == "OVERNIGHT" for s in stops):
         notes.append("The overnight city is a waypoint. No hotel was verified there.")
     if notes:
@@ -327,6 +333,8 @@ async def suggestions(change):
     places = await get_nearby_pois(
         target["lat"], target["lon"], CATEGORIES[kind], radius_m=10000, limit=30
     )
+    if kind == "LUNCH" and change.plan.get("vegetarian"):
+        places = sorted(places, key=food_rank)
     seen = {
         (round(s["lat"], 5), round(s["lon"], 5))
         for day in change.plan["days"]
@@ -401,6 +409,9 @@ async def revise(change):
             kind=kind,
             required=hotel_swap,
             mapsUrl=build_google_maps_poi_url(p["lat"], p["lon"]),
+        )
+        decorate(
+            stop, plan.get("vegetarian"), plan.get("washrooms") or kind == "WASHROOM"
         )
         stops[change.index : change.index + int(change.action == "replace")] = [stop]
     else:

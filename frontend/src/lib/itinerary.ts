@@ -19,6 +19,9 @@ export const STOP_KINDS: StopKind[] = [
 ];
 
 export interface Stop {
+  osm?: boolean;
+  dietary?: "confirmed" | "likely" | "unknown" | "no";
+  washroom?: "confirmed" | "unknown" | "restricted" | "no";
   lat?: number;
   lon?: number;
   required?: boolean;
